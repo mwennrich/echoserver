@@ -13,7 +13,13 @@ import (
 )
 
 func main() {
+	e := newServer()
+	if err := e.Start(":8090"); err != nil {
+		e.Logger.Error("failed to start echo server", "error", err)
+	}
+}
 
+func newServer() *echo.Echo {
 	e := echo.New()
 	e.GET("/stream", func(c *echo.Context) error {
 		c.Response().Header().Set(echo.HeaderContentType, echo.MIMETextPlain)
@@ -27,12 +33,20 @@ func main() {
 		if err != nil {
 			interval = time.Second
 		}
+		// Echo's Flush discards write errors and panics for unsupported
+		// writers. After committing the headers, flush the underlying writer
+		// directly but keep all writes going through Echo for accounting.
+		w := c.Response()
+		if r, ok := w.(*echo.Response); ok {
+			w = r.Unwrap()
+		}
+		controller := http.NewResponseController(w)
 		enc := json.NewEncoder(c.Response())
 		for {
 			if err := enc.Encode(fmt.Sprintf("%s / %s", time.Now(), os.Getenv("KUBE_NODE_NAME"))); err != nil {
 				return err
 			}
-			if err := http.NewResponseController(c.Response()).Flush(); err != nil {
+			if err := controller.Flush(); err != nil {
 				return err
 			}
 			time.Sleep(interval)
@@ -44,13 +58,7 @@ func main() {
 		c.Response().WriteHeader(http.StatusOK)
 
 		enc := json.NewEncoder(c.Response())
-		if err := enc.Encode(fmt.Sprintf("%s / %s", time.Now(), os.Getenv("KUBE_NODE_NAME"))); err != nil {
-			return err
-		}
-		if err := http.NewResponseController(c.Response()).Flush(); err != nil {
-			return err
-		}
-		return nil
+		return enc.Encode(fmt.Sprintf("%s / %s", time.Now(), os.Getenv("KUBE_NODE_NAME")))
 	})
 
 	e.POST("/echo", func(c *echo.Context) error {
@@ -60,13 +68,7 @@ func main() {
 		data := c.FormValue("data")
 
 		enc := json.NewEncoder(c.Response())
-		if err := enc.Encode(fmt.Sprintf("%s / %s / %v", time.Now(), os.Getenv("KUBE_NODE_NAME"), data)); err != nil {
-			return err
-		}
-		if err := http.NewResponseController(c.Response()).Flush(); err != nil {
-			return err
-		}
-		return nil
+		return enc.Encode(fmt.Sprintf("%s / %s / %v", time.Now(), os.Getenv("KUBE_NODE_NAME"), data))
 	})
 
 	e.GET("/headers", func(c *echo.Context) error {
@@ -80,9 +82,6 @@ func main() {
 					return err
 				}
 			}
-		}
-		if err := http.NewResponseController(c.Response()).Flush(); err != nil {
-			return err
 		}
 		return nil
 	})
@@ -103,13 +102,7 @@ func main() {
 		data := make([]byte, quantity.Value())
 
 		_, err = c.Response().Write(data)
-		if err != nil {
-			return err
-		}
-		if err := http.NewResponseController(c.Response()).Flush(); err != nil {
-			return err
-		}
-		return nil
+		return err
 	})
 
 	e.GET("/", func(c *echo.Context) error {
@@ -126,19 +119,9 @@ func main() {
 `
 
 		_, err := c.Response().Write([]byte(help))
-		if err != nil {
-			return err
-		}
-		if err := http.NewResponseController(c.Response()).Flush(); err != nil {
-			return err
-		}
-		return nil
-
+		return err
 	})
 
 	e.Use(middleware.RequestLogger())
-
-	if err := e.Start(":8090"); err != nil {
-		e.Logger.Error("failed to start echo server", "error", err)
-	}
+	return e
 }
